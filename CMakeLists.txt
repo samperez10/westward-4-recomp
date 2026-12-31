@@ -169,5 +169,21 @@ else()
                              --sandbox
                              --alarm 240
                              --frames 3000)
+
+        add_test(NAME ww4_save_and_load
+            COMMAND ww4_host --assets "${WW_ASSETS}"
+                             --image "${WW_GEN_DIR}/exe/image.bin"
+                             --save "${CMAKE_BINARY_DIR}/test_saves_saveload"
+                             --save-load
+                             --alarm 300
+                             --frames 4500)
+
+        add_test(NAME ww4_quests_and_menus
+            COMMAND ww4_host --assets "${WW_ASSETS}"
+                             --image "${WW_GEN_DIR}/exe/image.bin"
+                             --save "${CMAKE_BINARY_DIR}/test_saves_quests"
+                             --quests-menus
+                             --alarm 300
+                             --frames 4000)
     endif()
 endif()

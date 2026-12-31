@@ -112,10 +112,44 @@ def _exec_ranges(pe: pefile.PE) -> list[tuple[int, int]]:
     return out
 
 
+def _is_valid_fn_boundary(va: int, text_lo: int, text_data: bytes) -> bool:
+    if not text_data or not (text_lo <= va < text_lo + len(text_data)):
+        return True
+    off = va - text_lo
+    if off == 0:
+        return True
+    prev = text_data[off - 1]
+    if prev in (0xCC, 0x90, 0xC3):
+        return True
+    if off >= 3 and text_data[off - 3] == 0xC2 and text_data[off - 1] == 0x00:
+        return True
+    if text_data[off : off + 3] == b"\x55\x8b\xec" or text_data[off : off + 2] == b"\xff\x25":
+        return True
+    return False
+
+
+def _is_utf16le_at(buf: bytes, off: int, val: int) -> bool:
+    if ((val >> 8) & 0xFF) != 0 or ((val >> 24) & 0xFF) != 0:
+        return False
+    c0, c1 = val & 0xFF, (val >> 16) & 0xFF
+    def _w(c: int) -> bool:
+        return (0x20 <= c <= 0x7E) or c in (0, 9, 10, 13)
+    if not (_w(c0) and _w(c1)):
+        return False
+    if off >= 2 and buf[off - 1] == 0 and _w(buf[off - 2]):
+        return True
+    if off + 6 <= len(buf) and buf[off + 5] == 0 and _w(buf[off + 4]):
+        return True
+    return False
+
+
 def collect_rtti_vtable_targets(pe: pefile.PE) -> set[int]:
     """Function pointers inside MSVC RTTI vtables (TypeDescriptor -> COL -> entries)."""
     base = pe.OPTIONAL_HEADER.ImageBase
     exec_ranges = _exec_ranges(pe)
+    text = next((s for s in pe.sections if s.Name.rstrip(b"\x00") == b".text"), None)
+    text_lo = base + text.VirtualAddress if text else 0
+    text_data = text.get_data()[: text.Misc_VirtualSize] if text else b""
 
     def is_exec(va: int) -> bool:
         return any(lo <= va < hi for lo, hi in exec_ranges)
@@ -151,7 +185,7 @@ def collect_rtti_vtable_targets(pe: pefile.PE) -> set[int]:
             p = off + 4
             while p <= len(r_buf) - 4:
                 fn = struct.unpack_from("<I", r_buf, p)[0]
-                if not is_exec(fn):
+                if not is_exec(fn) or _is_utf16le_at(r_buf, p, fn) or not _is_valid_fn_boundary(fn, text_lo, text_data):
                     break
                 targets.add(fn)
                 p += 4
@@ -159,11 +193,40 @@ def collect_rtti_vtable_targets(pe: pefile.PE) -> set[int]:
 
 
 def collect_pointer_tables(pe: pefile.PE, min_run: int = 3, max_entries: int = 30000) -> set[int]:
-    """Runs of absolute code pointers across all non-executable sections (wbc3-recomp pattern)."""
+    """Runs of absolute code pointers across all non-executable sections,
+    strictly rejecting UTF-16LE strings and mid-instruction false positives."""
+    base = pe.OPTIONAL_HEADER.ImageBase
     exec_ranges = _exec_ranges(pe)
+    text = next((s for s in pe.sections if s.Name.rstrip(b"\x00") == b".text"), None)
+    text_lo = base + text.VirtualAddress if text else 0
+    text_data = text.get_data()[: text.Misc_VirtualSize] if text else b""
 
     def is_exec(va: int) -> bool:
         return any(lo <= va < hi for lo, hi in exec_ranges)
+
+    def is_utf16le_run(raw: bytes) -> bool:
+        odd = raw[1::2]
+        even = raw[0::2]
+        if not odd:
+            return False
+        zero_odd = sum(1 for b in odd if b == 0)
+        ascii_even = sum(1 for b in even if (0x20 <= b <= 0x7E) or b in (0, 9, 10, 13))
+        return (zero_odd / len(odd) >= 0.85) and (ascii_even / len(even) >= 0.85)
+
+    def is_valid_fn_boundary(va: int) -> bool:
+        if not text_data or not (text_lo <= va < text_lo + len(text_data)):
+            return True
+        off = va - text_lo
+        if off == 0:
+            return True
+        prev = text_data[off - 1]
+        if prev in (0xCC, 0x90, 0xC3):
+            return True
+        if off >= 3 and text_data[off - 3] == 0xC2 and text_data[off - 1] == 0x00:
+            return True
+        if text_data[off : off + 3] == b"\x55\x8b\xec" or text_data[off : off + 2] == b"\xff\x25":
+            return True
+        return False
 
     found: set[int] = set()
     for s in pe.sections:
@@ -172,19 +235,28 @@ def collect_pointer_tables(pe: pefile.PE, min_run: int = 3, max_entries: int = 3
             continue
         need = min_run if name in (b".rdata", b".data") else 1
         buf = s.get_data()[: s.Misc_VirtualSize]
-        run: list[int] = []
+        run: list[tuple[int, int]] = []
+
+        def flush_run() -> None:
+            if len(run) < need:
+                return
+            raw = buf[run[0][0] : run[-1][0] + 4]
+            if is_utf16le_run(raw):
+                return
+            for _roff, v in run:
+                if is_valid_fn_boundary(v):
+                    found.add(v)
+
         for off in range(0, max(0, len(buf) - 4), 4):
             val = struct.unpack_from("<I", buf, off)[0]
             if is_exec(val):
-                run.append(val)
+                run.append((off, val))
                 continue
-            if len(run) >= need:
-                found.update(run)
-                if len(found) > max_entries:
-                    return found
+            flush_run()
+            if len(found) > max_entries:
+                return found
             run = []
-        if len(run) >= need:
-            found.update(run)
+        flush_run()
     return found
 
 
@@ -222,7 +294,7 @@ def collect_aligned_entries(pe: pefile.PE) -> set[int]:
     data = text.get_data()[: text.Misc_VirtualSize]
     out: set[int] = set()
     for off in range(16, max(0, len(data) - 16), 16):
-        if data[off - 1] not in (0xCC, 0x90, 0xC3):
+        if data[off - 1] not in (0xCC, 0x90):
             continue
         if data[off] in (0xCC, 0x00, 0x90):
             continue

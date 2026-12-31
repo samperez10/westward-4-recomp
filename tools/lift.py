@@ -305,6 +305,23 @@ def discover_image(
             return False
         return off > 0 and (0x20 <= sdata[off - 1] <= 0x7E)
 
+    def is_utf16le_string(sdata: bytes, off: int, val: int) -> bool:
+        # Reject UTF-16LE ASCII pairs (e.g. L"in" = 0x006e0069, L"\U" = 0x0055005c)
+        # whose 32-bit words happen to land inside .text.
+        if ((val >> 8) & 0xFF) != 0 or ((val >> 24) & 0xFF) != 0:
+            return False
+        c0 = val & 0xFF
+        c1 = (val >> 16) & 0xFF
+        def _is_wch(c: int) -> bool:
+            return (0x20 <= c <= 0x7E) or c in (0, 9, 10, 13)
+        if not (_is_wch(c0) and _is_wch(c1)):
+            return False
+        if off >= 2 and sdata[off - 1] == 0 and _is_wch(sdata[off - 2]):
+            return True
+        if off + 6 <= len(sdata) and sdata[off + 5] == 0 and _is_wch(sdata[off + 4]):
+            return True
+        return False
+
     data_ptr_hi: Set[int] = set()
     data_ptr_lo: Set[int] = set()
     for sec in pe.sections:
@@ -319,7 +336,7 @@ def discover_image(
                 val = struct.unpack_from("<I", sdata, off)[0]
                 cs = code.section_for(val)
                 if cs is not None:
-                    if is_ascii_string_tail(sdata, off, val):
+                    if is_ascii_string_tail(sdata, off, val) or is_utf16le_string(sdata, off, val):
                         continue
                     toff = val - cs.lo
                     tdata = cs.data
@@ -656,10 +673,13 @@ def discover_image(
             cur = ins.address + ins.size
         return True
 
+    # Run verified optional_seeds (16B aligned boundaries & filtered pointer tables)
+    # BEFORE low-confidence data_ptr_lo so speculative data words can never poison
+    # code_mask inside real functions.
     for is_lo, candidates in (
         (False, data_ptr_hi),
+        (False, optional_seeds or set()),
         (True, data_ptr_lo),
-        (True, optional_seeds or set()),
     ):
         for val in sorted(candidates):
             cs = code.section_for(val)
@@ -669,7 +689,7 @@ def discover_image(
             if cs.data_mask[rel]:
                 continue
             if cs.code_mask[rel]:
-                if cs.insn_size[rel] > 0:
+                if not is_lo and cs.insn_size[rel] > 0:
                     func_entries.add(val)
                 continue
             if not is_clean_speculative(val):

@@ -180,6 +180,8 @@ typedef struct {
     bool check_sandbox;
     bool clean_exit;
     bool post_gameplay_exit;
+    bool save_load;
+    bool quests_menus;
     bool verify_audio;
     int wide_test_w;
     uint64_t trace_at;
@@ -213,6 +215,18 @@ typedef struct {
     bool saw_wide_1366;
     bool saw_wide_1600;
     bool saw_classic_restore;
+    bool saw_save_gui;
+    bool saw_save_done;
+    bool saw_load_gui;
+    bool saw_load_done;
+    bool saw_continue_done;
+    bool saw_quest_dialog;
+    bool saw_quest_screen;
+    bool saw_stat_gui;
+    bool saw_xp_gui;
+    bool saw_world_map;
+    bool saw_options_gui;
+    bool saw_badge_gui;
     bool sandbox_unlocked;
 } HostCtx;
 
@@ -440,18 +454,41 @@ static void step_automation(HostCtx* hc, uint64_t f) {
         hc->saw_ime_visible = true;
         if (strstr(p->ime_text, "Rail") != NULL) hc->saw_ime_text_ok = true;
     }
-    if (strcmp(p->top_gui_name, "SandboxMapGui") == 0) hc->saw_sandbox_gui = true;
+    if (strcasecmp(p->top_gui_name, "SandboxMapGui") == 0) hc->saw_sandbox_gui = true;
+    if (strcasecmp(p->top_gui_name, "saveGameGui") == 0) hc->saw_save_gui = true;
+    if (strcasecmp(p->top_gui_name, "loadGameGui") == 0) hc->saw_load_gui = true;
+    if (strcasecmp(p->top_gui_name, "taskDialogGui") == 0) hc->saw_quest_dialog = true;
+    if (strcasecmp(p->top_gui_name, "QuestScreenGui") == 0) hc->saw_quest_screen = true;
+    if (strcasecmp(p->top_gui_name, "StatGui") == 0) hc->saw_stat_gui = true;
+    if (strcasecmp(p->top_gui_name, "ExperienceGui") == 0) hc->saw_xp_gui = true;
+    if (strcasecmp(p->top_gui_name, "WorldMapGui") == 0) hc->saw_world_map = true;
+    if (strcasecmp(p->top_gui_name, "GameOptionsGui") == 0) hc->saw_options_gui = true;
+    if (strcasecmp(p->top_gui_name, "BadgeGui") == 0) hc->saw_badge_gui = true;
     if (p->in_gameplay_gui) hc->saw_in_game = true;
 
     step_script_events(hc, f);
 
-    if (!hc->profile_gameplay && !hc->check_sandbox && !hc->clean_exit && !hc->post_gameplay_exit) {
+    if (!hc->profile_gameplay && !hc->check_sandbox && !hc->clean_exit &&
+        !hc->post_gameplay_exit && !hc->save_load && !hc->quests_menus) {
         return;
     }
 
     // ---- 1. Clean Exit from Main Menu (verified WW4 .gui.dso coordinates) ----
     if (hc->clean_exit) {
-        if (hc->stage == 0 && strcmp(p->top_gui_name, "MainMenuGui") == 0 && p->canvas_layers == 1) {
+        if (hc->quests_menus && strcasecmp(p->top_gui_name, "TaskDialogGui") == 0) {
+        if (f >= hc->stage_frame + 15) {
+            request_snap(hc, "quest_dialog");
+            // WW4 TaskDialogGui: TaskDlgOkBtn ("Yes"/"Okay") (512, 515), TaskDlgAcceptBtn (722, 515)
+            fprintf(stderr, "[host] f=%llu on TaskDialogGui! Clicking Yes/Okay (512, 515) & Accept (722, 515)\n",
+                    (unsigned long long)f);
+            inject_click(p, 512, 515);
+            inject_click(p, 722, 515);
+            hc->stage_frame = f;
+        }
+        return;
+    }
+
+    if (hc->stage == 0 && strcmp(p->top_gui_name, "MainMenuGui") == 0 && p->canvas_layers == 1) {
             hc->stage = 1; hc->stage_frame = f;
         } else if (hc->stage == 1) {
             if (strcmp(p->top_gui_name, "MainMenuGui") != 0 || p->canvas_layers != 1) {
@@ -488,6 +525,19 @@ static void step_automation(HostCtx* hc, uint64_t f) {
             // WW4 NotificationGui Okay: pos (450, 505) size 147x44 -> center (523, 527)
             fprintf(stderr, "[host] f=%llu clicking NotificationGui Okay (523, 527)\n", (unsigned long long)f);
             inject_click(p, 523, 527);
+            hc->stage_frame = f;
+        }
+        return;
+    }
+
+    if (hc->quests_menus && strcasecmp(p->top_gui_name, "TaskDialogGui") == 0) {
+        if (f >= hc->stage_frame + 15) {
+            request_snap(hc, "quest_dialog");
+            // WW4 TaskDialogGui: TaskDlgOkBtn ("Yes"/"Okay") (512, 515), TaskDlgAcceptBtn (722, 515)
+            fprintf(stderr, "[host] f=%llu on TaskDialogGui! Clicking Yes/Okay (512, 515) & Accept (722, 515)\n",
+                    (unsigned long long)f);
+            inject_click(p, 512, 515);
+            inject_click(p, 722, 515);
             hc->stage_frame = f;
         }
         return;
@@ -590,11 +640,18 @@ static void step_automation(HostCtx* hc, uint64_t f) {
         hc->stage = 12; hc->stage_frame = f;
     } else if (hc->stage == 12 && strcmp(p->top_gui_name, "TutorialSelectGui") == 0 && f >= hc->stage_frame + 15) {
         request_snap(hc, "tutorial_select");
-        // WW4 TutorialSelectGui Yes (skip tutorial -> ChooseGameStart()): (562, 402) 147x44 -> (635, 424)
-        fprintf(stderr, "[host] f=%llu clicking TutorialSelectGui Yes (635, 424)\n", (unsigned long long)f);
-        inject_click(p, 635, 424);
+        if (hc->quests_menus) {
+            // WW4 TutorialSelectGui No (play tutorial -> triggers quest dialogs immediately!): (280, 402) 147x44 -> (353, 424)
+            fprintf(stderr, "[host] f=%llu clicking TutorialSelectGui No (play tutorial/quests!) (353, 424)\n", (unsigned long long)f);
+            inject_click(p, 353, 424);
+        } else {
+            // WW4 TutorialSelectGui Yes (skip tutorial -> ChooseGameStart()): (562, 402) 147x44 -> (635, 424)
+            fprintf(stderr, "[host] f=%llu clicking TutorialSelectGui Yes (635, 424)\n", (unsigned long long)f);
+            inject_click(p, 635, 424);
+        }
         hc->stage = 8; hc->stage_frame = f;
-    } else if ((hc->stage == 7 || hc->stage == 8 || hc->stage == 12) && p->in_gameplay_gui && f >= hc->stage_frame + 25) {
+    } else if ((hc->stage == 7 || hc->stage == 8 || hc->stage == 12) && p->in_gameplay_gui &&
+               strcmp(p->top_gui_name, "PlayGui") == 0 && f >= hc->stage_frame + 25) {
         hc->base_fov_deg = ww4_hooks_get_fov_deg(p);
         emit_ui_probe(hc, f);
         request_snap(hc, "gameplay_hud");
@@ -614,6 +671,17 @@ static void step_automation(HostCtx* hc, uint64_t f) {
             fprintf(stderr, "[host] f=%llu toggling Hor+ widescreen -> 1366x768\n", (unsigned long long)f);
             atomic_store(&p->wide_game_w, 1366);
             hc->stage = 20; hc->stage_frame = f;
+        } else if (hc->save_load) {
+            fprintf(stderr, "[host] f=%llu pressing ESC to test Save Game -> Load Game -> Continue\n", (unsigned long long)f);
+            ww_inject_key(p, 0x1Bu /* VK_ESCAPE */, true);
+            ww_inject_key(p, 0x1Bu /* VK_ESCAPE */, false);
+            hc->stage = 40; hc->stage_frame = f;
+        } else if (hc->quests_menus) {
+            // Walk Hero with RMB, then tour QuestScreenGui -> statGui -> ExperienceGui -> WorldMapGui -> Options -> Trophies
+            fprintf(stderr, "[host] f=%llu RMB moving hero + clicking Quests HUD (675, 21)\n", (unsigned long long)f);
+            inject_rclick(p, 560, 420);
+            inject_click(p, 675, 21);
+            hc->stage = 50; hc->stage_frame = f;
         } else if (hc->post_gameplay_exit) {
             // Press ESC to open GameQuitGui / pause menu
             fprintf(stderr, "[host] f=%llu pressing ESC for post-gameplay exit regression test\n", (unsigned long long)f);
@@ -629,6 +697,127 @@ static void step_automation(HostCtx* hc, uint64_t f) {
         } else {
             hc->stage = 11; hc->stage_frame = f;
         }
+    } else if (hc->stage == 40) {
+        // Save/Load/Continue test: GameMenuGui -> Save (510, 313) -> saveGameGui -> SaveCtrl0 (292, 264)
+        if (strcmp(p->top_gui_name, "GameMenuGui") == 0 && f >= hc->stage_frame + 12) {
+            fprintf(stderr, "[host] f=%llu clicking GameMenuGui Save (510, 313)\n", (unsigned long long)f);
+            inject_click(p, 510, 313);
+            hc->stage = 41; hc->stage_frame = f;
+        } else if (f >= hc->stage_frame + 35 && strcmp(p->top_gui_name, "PlayGui") == 0) {
+            ww_inject_key(p, 0x1Bu, true); ww_inject_key(p, 0x1Bu, false);
+            hc->stage_frame = f;
+        }
+    } else if (hc->stage == 41 && strcmp(p->top_gui_name, "saveGameGui") == 0 && f >= hc->stage_frame + 15) {
+        request_snap(hc, "save_gui");
+        fprintf(stderr, "[host] f=%llu on saveGameGui! Clicking SaveCtrl0 (292, 264)\n", (unsigned long long)f);
+        inject_click(p, 292, 264);
+        hc->stage = 42; hc->stage_frame = f;
+    } else if (hc->stage == 42 && (strcmp(p->top_gui_name, "GameMenuGui") == 0 || strcmp(p->top_gui_name, "PlayGui") == 0) &&
+               f >= hc->stage_frame + 15) {
+        hc->saw_save_done = true;
+        request_snap(hc, "after_save");
+        fprintf(stderr, "[host] f=%llu SAVE SUCCEEDED (top='%s')! Proceeding to Load Slot 0...\n",
+                (unsigned long long)f, p->top_gui_name);
+        if (strcmp(p->top_gui_name, "PlayGui") == 0) {
+            ww_inject_key(p, 0x1Bu, true); ww_inject_key(p, 0x1Bu, false);
+        }
+        hc->stage = 43; hc->stage_frame = f;
+    } else if (hc->stage == 43 && strcmp(p->top_gui_name, "GameMenuGui") == 0 && f >= hc->stage_frame + 12) {
+        fprintf(stderr, "[host] f=%llu clicking GameMenuGui Load (510, 379)\n", (unsigned long long)f);
+        inject_click(p, 510, 379);
+        hc->stage = 44; hc->stage_frame = f;
+    } else if (hc->stage == 44 && strcmp(p->top_gui_name, "loadGameGui") == 0 && f >= hc->stage_frame + 15) {
+        request_snap(hc, "load_gui");
+        fprintf(stderr, "[host] f=%llu on loadGameGui! Clicking LoadCtrl0 (291, 252)\n", (unsigned long long)f);
+        inject_click(p, 291, 252);
+        hc->stage = 45; hc->stage_frame = f;
+    } else if (hc->stage == 45 && strcmp(p->top_gui_name, "PlayGui") == 0 && f >= hc->stage_frame + 30) {
+        hc->saw_load_done = true;
+        request_snap(hc, "after_load");
+        fprintf(stderr, "[host] f=%llu IN-GAME LOAD SUCCEEDED! Quitting to Main Menu to test Continue...\n",
+                (unsigned long long)f);
+        ww_inject_key(p, 0x1Bu, true); ww_inject_key(p, 0x1Bu, false);
+        hc->stage = 46; hc->stage_frame = f;
+    } else if (hc->stage == 46) {
+        if (strcmp(p->top_gui_name, "GameMenuGui") == 0 && f >= hc->stage_frame + 12) {
+            inject_click(p, 510, 577); // Quit
+            hc->stage_frame = f;
+        } else if (strcmp(p->top_gui_name, "GameQuitGui") == 0 && f >= hc->stage_frame + 12) {
+            inject_click(p, 347, 509); // Yes, Quit
+            hc->stage = 47; hc->stage_frame = f;
+        }
+    } else if (hc->stage == 47 && strcmp(p->top_gui_name, "MainMenuGui") == 0 && p->canvas_layers == 1 && f >= hc->stage_frame + 25) {
+        request_snap(hc, "menu_with_continue");
+        // WW4 MainMenuGui Continue: (787, 133) 212x72 -> (893, 169)
+        fprintf(stderr, "[host] f=%llu on MainMenuGui! Clicking Continue (893, 169)\n", (unsigned long long)f);
+        inject_click(p, 893, 169);
+        hc->stage = 48; hc->stage_frame = f;
+    } else if (hc->stage == 48 && strcmp(p->top_gui_name, "PlayGui") == 0 && f >= hc->stage_frame + 25) {
+        hc->saw_continue_done = true;
+        request_snap(hc, "after_continue");
+        fprintf(stderr, "[host] f=%llu CONTINUE FROM MAIN MENU SUCCEEDED!\n", (unsigned long long)f);
+        hc->stage = 11; hc->stage_frame = f;
+    } else if (hc->stage == 50) {
+        // Quests & Menus tour: QuestScreenGui -> statGui -> ExperienceGui -> WorldMapGui -> Options -> Trophies
+        if (strcmp(p->top_gui_name, "QuestScreenGui") == 0 && f >= hc->stage_frame + 15) {
+            request_snap(hc, "quest_screen");
+            fprintf(stderr, "[host] f=%llu on QuestScreenGui! Closing (975, 561)\n", (unsigned long long)f);
+            inject_click(p, 975, 561);
+            hc->stage = 51; hc->stage_frame = f;
+        } else if (strcmp(p->top_gui_name, "PlayGui") == 0 && f >= hc->stage_frame + 25) {
+            inject_click(p, 675, 21);
+            hc->stage_frame = f;
+        }
+    } else if (hc->stage == 51 && strcmp(p->top_gui_name, "PlayGui") == 0 && f >= hc->stage_frame + 12) {
+        fprintf(stderr, "[host] f=%llu clicking Town Stats HUD (600, 21)\n", (unsigned long long)f);
+        inject_click(p, 600, 21);
+        hc->stage = 52; hc->stage_frame = f;
+    } else if (hc->stage == 52 && strcasecmp(p->top_gui_name, "StatGui") == 0 && f >= hc->stage_frame + 15) {
+        request_snap(hc, "stat_gui");
+        fprintf(stderr, "[host] f=%llu on StatGui! Closing (982, 35)\n", (unsigned long long)f);
+        inject_click(p, 982, 35);
+        hc->stage = 53; hc->stage_frame = f;
+    } else if (hc->stage == 53 && strcmp(p->top_gui_name, "PlayGui") == 0 && f >= hc->stage_frame + 12) {
+        fprintf(stderr, "[host] f=%llu clicking Store/Experience HUD (415, 22)\n", (unsigned long long)f);
+        inject_click(p, 415, 22);
+        hc->stage = 54; hc->stage_frame = f;
+    } else if (hc->stage == 54 && strcasecmp(p->top_gui_name, "ExperienceGui") == 0 && f >= hc->stage_frame + 15) {
+        request_snap(hc, "experience_gui");
+        fprintf(stderr, "[host] f=%llu on ExperienceGui! Closing (983, 32)\n", (unsigned long long)f);
+        inject_click(p, 983, 32);
+        hc->stage = 55; hc->stage_frame = f;
+    } else if (hc->stage == 55 && strcmp(p->top_gui_name, "PlayGui") == 0 && f >= hc->stage_frame + 12) {
+        // Select hero with F1 to progress the active "Ticket Home" tutorial quest, then open GameMenuGui -> Options & Trophies
+        fprintf(stderr, "[host] f=%llu selecting hero (F1) for active quest, then opening GameMenuGui\n",
+                (unsigned long long)f);
+        ww_inject_key(p, 0x70u /* VK_F1 */, true); ww_inject_key(p, 0x70u, false);
+        hc->stage = 57; hc->stage_frame = f;
+    } else if (hc->stage == 57 && strcmp(p->top_gui_name, "PlayGui") == 0 && f >= hc->stage_frame + 18) {
+        fprintf(stderr, "[host] f=%llu opening GameMenuGui for Options & Trophies\n", (unsigned long long)f);
+        ww_inject_key(p, 0x1Bu, true); ww_inject_key(p, 0x1Bu, false);
+        hc->stage = 58; hc->stage_frame = f;
+    } else if (hc->stage == 58 && strcasecmp(p->top_gui_name, "GameMenuGui") == 0 && f >= hc->stage_frame + 12) {
+        fprintf(stderr, "[host] f=%llu clicking GameMenuGui Options (510, 445)\n", (unsigned long long)f);
+        inject_click(p, 510, 445);
+        hc->stage = 59; hc->stage_frame = f;
+    } else if (hc->stage == 59 && strcasecmp(p->top_gui_name, "GameOptionsGui") == 0 && f >= hc->stage_frame + 15) {
+        request_snap(hc, "options_gui");
+        fprintf(stderr, "[host] f=%llu on GameOptionsGui! Clicking Okay (513, 599)\n", (unsigned long long)f);
+        inject_click(p, 513, 599);
+        hc->stage = 60; hc->stage_frame = f;
+    } else if (hc->stage == 60 && strcasecmp(p->top_gui_name, "GameMenuGui") == 0 && f >= hc->stage_frame + 12) {
+        fprintf(stderr, "[host] f=%llu clicking GameMenuGui Trophies (510, 511)\n", (unsigned long long)f);
+        inject_click(p, 510, 511);
+        hc->stage = 65; hc->stage_frame = f;
+    } else if (hc->stage == 65 && strcasecmp(p->top_gui_name, "BadgeGui") == 0 && f >= hc->stage_frame + 15) {
+        request_snap(hc, "badge_gui");
+        fprintf(stderr, "[host] f=%llu on BadgeGui (Trophies)! Closing (981, 33)\n", (unsigned long long)f);
+        inject_click(p, 981, 33);
+        hc->stage = 66; hc->stage_frame = f;
+    } else if (hc->stage == 66 && strcasecmp(p->top_gui_name, "GameMenuGui") == 0 && f >= hc->stage_frame + 12) {
+        fprintf(stderr, "[host] f=%llu clicking GameMenuGui Resume (510, 247)\n", (unsigned long long)f);
+        inject_click(p, 510, 247);
+        hc->stage = 11; hc->stage_frame = f;
     } else if (hc->stage == 15 && f >= hc->stage_frame + 12) {
         emit_ui_probe(hc, f);
         request_snap(hc, "gameplay_build");
@@ -759,6 +948,7 @@ int main(int argc, char** argv) {
     unsigned alarm_sec = 0;
     uint64_t trace_at = 0;
     bool profile_gameplay = false, check_sandbox = false, clean_exit = false, post_gameplay_exit = false;
+    bool save_load = false, quests_menus = false;
     bool verify_audio = false, no_readback = false;
     int wide_test_w = 0;
     bool trace_imports = false, trace_gl = false, trace_al = false, trace_vfs = false;
@@ -778,6 +968,8 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--profile-gameplay") || !strcmp(argv[i], "--click-new")) profile_gameplay = true;
         else if (!strcmp(argv[i], "--wide") && i + 1 < argc) { wide_test_w = atoi(argv[++i]); profile_gameplay = true; }
         else if (!strcmp(argv[i], "--post-gameplay-exit")) post_gameplay_exit = true;
+        else if (!strcmp(argv[i], "--save-load")) save_load = true;
+        else if (!strcmp(argv[i], "--quests-menus")) quests_menus = true;
         else if (!strcmp(argv[i], "--sandbox")) check_sandbox = true;
         else if (!strcmp(argv[i], "--clean-exit")) clean_exit = true;
         else if (!strcmp(argv[i], "--no-readback")) no_readback = true;
@@ -849,6 +1041,8 @@ int main(int argc, char** argv) {
     hc.check_sandbox = check_sandbox;
     hc.clean_exit = clean_exit;
     hc.post_gameplay_exit = post_gameplay_exit;
+    hc.save_load = save_load;
+    hc.quests_menus = quests_menus;
     hc.verify_audio = verify_audio;
     hc.wide_test_w = wide_test_w;
     hc.trace_at = trace_at;
@@ -860,6 +1054,8 @@ int main(int argc, char** argv) {
     const char* mode_name =
         clean_exit ? "clean_exit" :
         post_gameplay_exit ? "post_gameplay_exit" :
+        save_load ? "save_load" :
+        quests_menus ? "quests_menus" :
         check_sandbox ? "sandbox" :
         wide_test_w > 1024 ? "widescreen_toggle" :
         profile_gameplay ? "profile_gameplay" :
@@ -878,7 +1074,8 @@ int main(int argc, char** argv) {
     fprintf(stderr,
             "[host] Exit rc=%d exited=%d frames=%llu nonblack=%llu crc=0x%08x total=%.1fms avg_frame=%.2fms (%.1f FPS) "
             "menu=%d ime=%d ime_ok=%d sandbox=%d in_game=%d wide1366=%d wide1600=%d restore=%d "
-            "fov=%.1f->%.1f game_quit=%d exit_dlg=%d max_audio_rms=%.4f err='%s'\n",
+            "fov=%.1f->%.1f game_quit=%d exit_dlg=%d save=%d/%d load=%d/%d cont=%d "
+            "quest_dlg=%d quests=%d stats=%d xp=%d wmap=%d opts=%d badges=%d max_audio_rms=%.4f err='%s'\n",
             rc, (int)proc->exited, (unsigned long long)proc->frame_count, (unsigned long long)hc.nonblack_frames,
             hc.last_crc, total_ms, render_ms, render_ms > 0.01 ? (1000.0 / render_ms) : 0.0,
             (int)hc.saw_main_menu, (int)hc.saw_ime_visible, (int)hc.saw_ime_text_ok,
@@ -886,6 +1083,10 @@ int main(int argc, char** argv) {
             (int)hc.saw_wide_1366, (int)hc.saw_wide_1600, (int)hc.saw_classic_restore,
             hc.base_fov_deg, hc.wide_1366_fov_deg,
             (int)hc.saw_game_quit_dialog, (int)hc.saw_exit_dialog,
+            (int)hc.saw_save_gui, (int)hc.saw_save_done, (int)hc.saw_load_gui, (int)hc.saw_load_done,
+            (int)hc.saw_continue_done,
+            (int)hc.saw_quest_dialog, (int)hc.saw_quest_screen, (int)hc.saw_stat_gui,
+            (int)hc.saw_xp_gui, (int)hc.saw_world_map, (int)hc.saw_options_gui, (int)hc.saw_badge_gui,
             hc.max_audio_rms, proc->last_error);
 
     bool pass = (rc == 0 && proc->last_error[0] == '\0');
@@ -897,6 +1098,15 @@ int main(int argc, char** argv) {
     } else if (post_gameplay_exit) {
         pass = pass && proc->exited && hc.saw_main_menu && hc.saw_in_game &&
                hc.saw_game_quit_dialog && hc.saw_exit_dialog && proc->frame_count < max_frames;
+    } else if (save_load) {
+        pass = pass && hc.saw_main_menu && hc.saw_in_game &&
+               hc.saw_save_gui && hc.saw_save_done &&
+               hc.saw_load_gui && hc.saw_load_done && hc.saw_continue_done;
+    } else if (quests_menus) {
+        pass = pass && hc.saw_main_menu && hc.saw_in_game &&
+               hc.saw_quest_dialog && hc.saw_quest_screen &&
+               hc.saw_stat_gui && hc.saw_xp_gui &&
+               hc.saw_options_gui && hc.saw_badge_gui;
     } else if (check_sandbox) {
         pass = pass && hc.saw_main_menu && hc.saw_sandbox_gui && hc.saw_in_game;
     } else if (wide_test_w > 1024) {

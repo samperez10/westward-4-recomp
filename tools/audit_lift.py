@@ -117,6 +117,8 @@ def main() -> int:
 
     bad_unimpl = 0
     bad_unimpl_samples: list[str] = []
+    bad_const_dispatch = 0
+    bad_const_dispatch_samples: list[str] = []
     switch_count = 0
     short_switches = 0
     for cfile in sorted(gen_exe.glob("recomp_*.c")):
@@ -126,6 +128,10 @@ def main() -> int:
                 bad_unimpl += 1
                 if len(bad_unimpl_samples) < 5:
                     bad_unimpl_samples.append(f"{cfile.name}: {m.group(0)}")
+        for m in re.finditer(r"recomp_dispatch\(ctx,\s*0x[0-9a-fA-F]+u?\);", txt):
+            bad_const_dispatch += 1
+            if len(bad_const_dispatch_samples) < 8:
+                bad_const_dispatch_samples.append(f"{cfile.name}: {m.group(0)}")
         for m in re.finditer(r"switch\s*\([^)]+\)\s*\{([^}]+)\}", txt):
             switch_count += 1
             ncases = len(re.findall(r"\bcase\s+", m.group(1)))
@@ -134,6 +140,11 @@ def main() -> int:
 
     if bad_unimpl != 0:
         errors.append(f"Gate 2 (traps): {bad_unimpl} non-int3 recomp_unimplemented() sites: {bad_unimpl_samples}")
+    if bad_const_dispatch != 0:
+        errors.append(
+            f"Gate 2 (split-func): {bad_const_dispatch} constant-VA recomp_dispatch() fallthroughs "
+            f"(mid-instruction seed poisoning!): {bad_const_dispatch_samples}"
+        )
     if short_switches != 0:
         warnings.append(f"Gate 2 (switches): {short_switches}/{switch_count} switches have < 2 cases")
 
@@ -183,7 +194,7 @@ def main() -> int:
     mode = "LIFT-ONLY" if args.lift_only else "FULL"
     print(
         f"[AUDIT PASS ({mode})] funcs={funcs} insns={insns} switches={switch_count} "
-        f"static_imports={len(static_syms)} unhandled=0 non_int3_traps=0 "
+        f"static_imports={len(static_syms)} unhandled=0 non_int3_traps=0 const_fallthroughs=0 "
         f"sha256={sha[:16]}...{extra_cov}"
     )
     return 0

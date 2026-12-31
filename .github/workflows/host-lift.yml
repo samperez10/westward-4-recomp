@@ -52,7 +52,7 @@ jobs:
             -DWW_ASSETS="$RETAIL"
           cmake --build build -j"$(nproc)"
 
-      - name: Run all 7 mandatory host CTests
+      - name: Run all 9 mandatory host CTests
         run: |
           ctest --test-dir build --output-on-failure -j2
 
