@@ -8,7 +8,7 @@ Native **Android ARM64** port of **Westward IV: All Aboard!** (2009, Sandlot Gam
 
 ## Project Status
 
-- **Status:** **Playable (`v1.0.0`)**
+- **Status:** **Playable (`v1.0.1`)**
 - **What's Working:** Full campaign & towns, railroad & train station management, hero selection (*Anne Turner*, *Henry Turner*), saving/loading, all 3 Sandbox maps (*Woodland Walk*, *Red Rock East*, *Mt Snow*), 3D graphics (Classic 4:3, Wide 16:9, Full Wide), music & 3D audio, touch controls, floating soft keyboard, and experimental USB/Bluetooth mouse & keyboard forwarding.
 - **Found a Bug?** Please [open an issue](https://github.com/samperez10/westward-4-recomp/issues/new) with your **device model**, **Android version**, **steps to reproduce**, and any trace from the built-in **Crash Report** dialog (if shown).
 
